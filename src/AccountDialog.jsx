@@ -57,7 +57,7 @@ export default function AccountDialog({ dialog, mode, onModeChange, onContinue }
     onClose={clear} onCancel={event => { if (busy) event.preventDefault() }}>
     <p className="eyebrow">{creating ? 'New user' : 'Welcome back'}</p>
     <h2 id="login-title">{creating ? 'Create your Dance Replay account' : 'Log in to Dance Replay'}</h2>
-    <p id="login-description">{creating ? 'Choose a username and password for this browser. Your projects are saved in your own workspace on this device.' : 'Pick up your reviews, comments, and practice projects in this browser.'}</p>
+    <p id="login-description">{creating ? 'Choose a username and password to create your account.' : 'Pick up your reviews, comments, and practice projects.'}</p>
     <form onSubmit={submit} aria-busy={busy}>
       <label className="login-field">Username
         <input ref={usernameInput} name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="Enter your username" value={username} maxLength={32} required disabled={busy} onChange={event => { setUsername(event.target.value); setError('') }} />

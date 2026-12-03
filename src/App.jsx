@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { demoAttempts, demoNotes, drawDemo } from './demo.js'
-import { loadPractice, savePractice } from './storage.js'
+import { listLocalUsers, loadCoachInvitations, loadPractice, savePractice, sendCoachInvitation } from './storage.js'
 import PracticeSetup, { isVideo } from './PracticeSetup.jsx'
 import { referenceById, referenceClips } from './reference.js'
 import AccountDialog from './AccountDialog.jsx'
@@ -49,7 +49,6 @@ const icons = {
   review: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8m-4-4v4m-2-13 5 3-5 3z" /></>,
   cues: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2.5" fill="var(--icon-bg, white)" /><circle cx="15" cy="17" r="2.5" fill="var(--icon-bg, white)" /></>,
   compare: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M12 5v14" /></>,
-  lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
   arrow: <path d="M5 12h14m-5-5 5 5-5 5" />,
   comment: <path d="M20 11a7 7 0 0 1-7 7H7l-4 3 1-6a7 7 0 0 1-1-4 7 7 0 0 1 7-7h3a7 7 0 0 1 7 7Z" />,
   summary: <path d="M5 20V11M12 20V4M19 20v-6" />,
@@ -105,7 +104,7 @@ function DancerLabel({ person }) {
   return <span className="dancer-label"><span className={`dot ${dancerColor(person)}`} />{person}</span>
 }
 
-function Player({ attempt, notes = [], seek, onTime, loop, shortcuts = false }) {
+function Player({ attempt, notes = [], seek, onTime, loop, shortcuts = false, preview = false, transportAction }) {
   const timelineId = useId()
   const video = useRef(null)
   const canvas = useRef(null)
@@ -217,32 +216,38 @@ function Player({ attempt, notes = [], seek, onTime, loop, shortcuts = false }) 
             onError={() => setError('This video could not be opened. Try another video file.')} />}
         <div className="stage-caption">{attempt.demo ? 'Sample replay' : attempt.name}</div>
         {attempt.demo && <div className="stage-legend">{sampleDancers.map(person => <DancerLabel key={person} person={person} />)}</div>}
-        {!playing && !error && <button className="stage-play" type="button" onClick={toggle} aria-label={`Play ${attempt.name}`}><Icon name="play" size={25} /></button>}
+        {(!playing || preview) && !error && <button className={`stage-play${playing ? ' stage-pause' : ''}`} type="button"
+          onClick={toggle} aria-label={`${playing ? 'Pause' : 'Play'} ${attempt.name}`}>
+          <Icon name={playing ? 'pause' : 'play'} size={25} />
+        </button>}
         {error && <p className="player-error" role="alert">{error}</p>}
       </div>
-      <div className="transport">
-        <div className="transport-controls">
+      <div className={transportAction ? 'transport transport-with-action' : 'transport'}>
+        {!preview && <div className="transport-controls">
           <button type="button" className="icon-btn" onClick={() => move(time - 1 / 30)} aria-label="Step back 1/30 second" title="Step back 1/30 second"><Icon name="back" /></button>
           <button type="button" className="play-btn" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}><Icon name={playing ? 'pause' : 'play'} /></button>
           <button type="button" className="icon-btn" onClick={() => move(time + 1 / 30)} aria-label="Step forward 1/30 second" title="Step forward 1/30 second"><Icon name="forward" /></button>
           <span className="time"><strong>{timestamp(time)}</strong> / {timestamp(duration)}</span>
-        </div>
+        </div>}
         {shortcuts && <span className="shortcut-hint" aria-hidden="true"><kbd>Space</kbd> play <kbd>←</kbd><kbd>→</kbd> frame</span>}
         <label className="speed">Speed <select aria-label="Playback speed" value={speed} onChange={event => setSpeed(Number(event.target.value))}>
           {speeds.map(value => <option key={value} value={value}>{value}×</option>)}
         </select></label>
+        {transportAction}
       </div>
       <div className="timeline">
         <label className="sr-only" htmlFor={timelineId}>Scrub {attempt.name}</label>
         <div className="timeline-track">
         <input id={timelineId} className="scrubber" style={{ '--played': `${duration ? time / duration * 100 : 0}%` }} type="range"
-          min="0" max={duration || 1} step="0.01" disabled={!duration} value={time} onChange={event => move(Number(event.target.value))} />
+          min="0" max={duration || 1} step="0.01" disabled={!duration} value={time}
+          aria-valuetext={preview ? `${timestamp(time)} of ${timestamp(duration)}` : undefined}
+          onChange={event => move(Number(event.target.value))} />
         {duration > 0 && <div className="timeline-markers" aria-hidden="true">
           {loop && <span className="loop-range" style={{ left: `${loop.start / duration * 100}%`, width: `${(loop.end - loop.start) / duration * 100}%` }} />}
           {notes.map(note => <span key={note.id} className={`dot ${dancerColor(note.dancer)}`} style={{ left: `${Math.min(note.time / duration, 1) * 100}%` }} />)}
         </div>}
         </div>
-        <div className="timeline-ends" aria-hidden="true"><span>0:00</span><span>{timestamp(duration)}</span></div>
+        <div className="timeline-ends" aria-hidden="true"><span>{preview ? timestamp(time) : '0:00'}</span><span>{timestamp(duration)}</span></div>
         {notes.length > 0 && <div className="cue-lane" aria-label="Timeline cues">{notes.map((note, index) =>
           <button key={note.id} type="button" className="cue-chip" onClick={() => move(note.time)} title={note.text}>
             <span className={`dot ${dancerColor(note.dancer)}`} />{cueTimestamp(note.time)}<span className="sr-only"> {note.dancer} cue {index + 1}</span>
@@ -267,35 +272,186 @@ function NoteForm({ dancer, time, draft, onSave, onClose }) {
   </form>
 }
 
-function CoachInvitation({ projectName }) {
+function CoachInvitation({ project, profile }) {
+  const [method, setMethod] = useState('email')
   function openInvitation(event) {
     event.preventDefault()
     const email = new FormData(event.currentTarget).get('email').trim()
-    const subject = encodeURIComponent('Dance Replay coach invitation')
-    const body = encodeURIComponent(`Hi, would you be willing to review my dance practice “${projectName}” with me? We can watch the recording and leave feedback together on my device. Let me know when you’re available. Thanks!`)
+    const subject = encodeURIComponent('You’re invited to coach on Dance Replay')
+    const body = encodeURIComponent(`Hi!
+
+I’d love to invite you to coach me on a dance! Please download and use Dance Replay, an app for watching dance recordings and leaving feedback.
+
+Thanks!`)
     const recipient = encodeURIComponent(email).replace('%40', '@')
     window.location.href = `mailto:${recipient}?subject=${subject}&body=${body}`
   }
 
   return <details>
     <summary>Invite a coach</summary>
-    <form className="note-form" onSubmit={openInvitation}>
-      <p>Open an email draft to arrange a review together. Recordings and notes are saved on this device.</p>
-      <label className="login-field">Coach’s email
-        <input type="email" name="email" autoComplete="off" required />
-      </label>
-      <button type="submit" className="secondary">Open invitation draft</button>
-    </form>
+    {profile && <div className="person-switch" role="group" aria-label="Invitation method">
+      <button type="button" className={method === 'email' ? 'selected' : ''} aria-pressed={method === 'email'}
+        onClick={() => setMethod('email')}>Email</button>
+      <button type="button" className={method === 'account' ? 'selected' : ''} aria-pressed={method === 'account'}
+        onClick={() => setMethod('account')}>Existing user</button>
+    </div>}
+    {method === 'account' ? <CoachAccountInvitation project={project} profile={profile} /> :
+      <form className="note-form" onSubmit={openInvitation}>
+        <p>Open an email draft to arrange a review together.</p>
+        <label className="login-field">Coach’s email
+          <input type="email" name="email" autoComplete="off" required />
+        </label>
+        <button type="submit" className="secondary">Open invitation draft</button>
+      </form>}
   </details>
 }
 
-function CueReview({ notes, people, dancer, time, onDancer, onJump, onSave, onDelete, coachProject }) {
+function CoachAccountInvitation({ project, profile }) {
+  const listId = useId()
+  const [users, setUsers] = useState(null)
+  const [query, setQuery] = useState('')
+  const [recipient, setRecipient] = useState(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [highlight, setHighlight] = useState(-1)
+  const [sending, setSending] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const search = query.trim().toLowerCase()
+  const matches = search && users ? users.filter(user => user.username.toLowerCase().startsWith(search)) : []
+  const expanded = searchOpen && matches.length > 0
+
+  function chooseUser(user) {
+    setRecipient(user)
+    setQuery(user.username)
+    setSearchOpen(false)
+    setHighlight(-1)
+    setMessage('')
+  }
+
+  function handleSearchKey(event) {
+    if (event.key === 'Escape' && searchOpen) {
+      event.preventDefault()
+      event.stopPropagation()
+      setSearchOpen(false)
+      setHighlight(-1)
+    } else if (matches.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault()
+      setSearchOpen(true)
+      setHighlight(index => {
+        if (!searchOpen || index < 0) return event.key === 'ArrowDown' ? 0 : matches.length - 1
+        return Math.min(matches.length - 1, Math.max(0, index + (event.key === 'ArrowDown' ? 1 : -1)))
+      })
+    } else if (expanded && event.key === 'Enter') {
+      event.preventDefault()
+      if (matches[highlight]) chooseUser(matches[highlight])
+    }
+  }
+
+  useEffect(() => {
+    let active = true
+    listLocalUsers().then(accounts => {
+      if (active) setUsers(accounts.filter(user => user.id !== profile.id))
+    }).catch(() => {
+      if (active) setError('Could not load existing users. Try reopening this option.')
+    })
+    return () => { active = false }
+  }, [profile.id])
+
+  useEffect(() => {
+    if (expanded && highlight >= 0) {
+      document.getElementById(`${listId}-${highlight}`)?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [expanded, highlight, listId])
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!recipient || sending) return
+    setSending(true)
+    setMessage('')
+    setError('')
+    try {
+      await sendCoachInvitation({ sender: profile, recipient, project })
+      setRecipient(null)
+      setMessage(`Invitation sent to ${recipient.username}.`)
+    } catch {
+      setError('Could not send the invitation. Try again.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return <form className="note-form" onSubmit={submit}>
+    <div className="coach-user-search">
+      <label className="login-field">Search by username
+        <input type="text" role="combobox" aria-autocomplete="list" aria-expanded={expanded}
+          aria-controls={expanded ? listId : undefined}
+          aria-activedescendant={expanded && matches[highlight] ? `${listId}-${highlight}` : undefined}
+          autoComplete="off" autoCapitalize="none" spellCheck={false} value={query} disabled={sending}
+          onFocus={() => setSearchOpen(true)} onBlur={() => { setSearchOpen(false); setHighlight(-1) }}
+          onKeyDown={handleSearchKey} onChange={event => {
+            setQuery(event.target.value)
+            setRecipient(null)
+            setSearchOpen(true)
+            setHighlight(-1)
+            setMessage('')
+          }} />
+      </label>
+      {expanded && <ul id={listId} className="coach-user-results" role="listbox" aria-label="Matching usernames">
+        {matches.map((user, index) => <li key={user.id} id={`${listId}-${index}`} role="option" aria-selected={index === highlight}
+          onPointerDown={event => event.preventDefault()} onClick={() => chooseUser(user)}>{user.username}</li>)}
+      </ul>}
+      {searchOpen && search && users && !matches.length && <p role="status">No such users</p>}
+      {searchOpen && search && !users && !error && <p role="status">Loading users…</p>}
+    </div>
+    <button className="secondary" type="submit" disabled={!recipient || sending}>Send invitation</button>
+    {message && <p role="status">{message}</p>}
+    {error && <p className="login-error" role="alert">{error}</p>}
+  </form>
+}
+
+function CoachInbox({ accountId }) {
+  const [invitations, setInvitations] = useState([])
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    function refresh() {
+      loadCoachInvitations(accountId).then(items => {
+        if (active) {
+          setInvitations(items)
+          setError('')
+        }
+      }).catch(() => {
+        if (active) setError('Could not load coach invitations.')
+      })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      active = false
+      window.removeEventListener('focus', refresh)
+    }
+  }, [accountId])
+
+  if (!invitations.length && !error) return null
+  return <section className="card summary-section" aria-labelledby="coach-invitations-title">
+    <h2 id="coach-invitations-title">Coach invitations</h2>
+    {error && <p role="status">{error}</p>}
+    <ul className="moment-list">
+      {invitations.map(invite => <li className="moment" key={invite.id}>
+        <p><strong>{invite.senderName}</strong> invited you to review <strong>{invite.projectName}</strong> together.</p>
+      </li>)}
+    </ul>
+  </section>
+}
+
+function CueReview({ notes, people, dancer, time, onDancer, onJump, onSave, onDelete, coachProject, profile }) {
   const [form, setForm] = useState(null)
   return <aside className="notes card">
     <div className="notes-header">
       <div className="notes-title"><span className="note-icon"><Icon name="comment" size={17} /></span><h2>{coachProject ? 'Coach feedback' : 'Cue notes'}</h2></div>
       <p>{coachProject ? 'Pause the recording to add timestamped feedback.' : 'Pause on a moment, then add a cue for whoever is reviewing.'}</p>
-      {coachProject ? <CoachInvitation projectName={coachProject.name} /> : <div className="person-switch" aria-label="Who is reviewing">{people.map(person =>
+      {coachProject ? <CoachInvitation project={coachProject} profile={profile} /> : <div className="person-switch" aria-label="Who is reviewing">{people.map(person =>
         <button className={person === dancer ? 'selected' : ''} key={person} type="button" aria-pressed={person === dancer} onClick={() => { onDancer(person); setForm(null) }}><DancerLabel person={person} /></button>
       )}</div>}
       {!form && <button className="primary add-cue" type="button" onClick={() => setForm({ time })}><Icon name="plus" size={16} /> Add cue at {cueTimestamp(time)}</button>}
@@ -457,18 +613,30 @@ const views = [
   { id: 'summary', icon: 'summary', label: 'Summary' },
 ]
 
-function ReferencePlayer({ clip }) {
-  return <Player key={clip.id} attempt={{ id: clip.id, name: clip.name, referenceId: clip.id, duration: clip.duration }} />
+function ReferencePlayer({ clip, transportAction }) {
+  return <Player key={clip.id} attempt={{ id: clip.id, name: clip.name, referenceId: clip.id, duration: clip.duration }}
+    preview transportAction={transportAction} />
 }
 
-function ReferenceLibrary() {
+function ReferenceLibrary({ onRecreate, ready }) {
   const [clip, setClip] = useState(null)
   const dialog = useRef(null)
 
+  const [firstClip, setFirstClip] = useState(0)
+  const clipsPerPage = 3
+  const visibleClips = Array.from({ length: clipsPerPage }, (_, index) =>
+    referenceClips[(firstClip + index) % referenceClips.length])
+
   return <section className="reference-library" aria-labelledby="reference-title">
-    <div className="project-bar"><h2 id="reference-title">Reference dance clips</h2></div>
-    <div className="project-grid">
-      {referenceClips.map(item => <article className="reference-card" key={item.id}>
+    <div className="project-bar">
+      <h2 id="reference-title">{onRecreate ? 'Reference dance clips' : 'Log in to recreate the trending videos'}</h2>
+      <button type="button" className="secondary" aria-label="Refresh reference dance clips"
+        onClick={() => setFirstClip(index => (index + clipsPerPage) % referenceClips.length)}>
+        <Icon name="loop" size={17} /> Refresh
+      </button>
+    </div>
+    <div className="project-grid" aria-live="polite">
+      {visibleClips.map(item => <article className="reference-card" key={item.id}>
         <button type="button" className="reference-play" aria-label={`Open ${item.name}`} aria-haspopup="dialog" onClick={() => {
           setClip(item)
           dialog.current.showModal()
@@ -477,14 +645,23 @@ function ReferenceLibrary() {
           <span className="reference-play-icon"><Icon name="play" size={21} /></span>
           <span className="reference-duration">{timestamp(item.duration)}</span>
         </button>
-        <div className="reference-details"><h3>{item.name}</h3><p>{item.style}</p></div>
+        <div className="reference-details">
+          <h3>{item.name}</h3><p>{item.style}</p>
+          {onRecreate && <button type="button" className="secondary" aria-haspopup="dialog" aria-label={`Recreate ${item.name}`}
+            disabled={!ready} onClick={() => onRecreate(item)}>Recreate</button>}
+        </div>
       </article>)}
     </div>
     <dialog ref={dialog} className="create-dialog reference-dialog" aria-labelledby="reference-clip-title" onClose={() => setClip(null)}>
       <h2 id="reference-clip-title">{clip?.name}</h2>
       <button className="login-close" type="button" aria-label="Close reference clip" onClick={() => dialog.current.close()}>×</button>
       {clip && <>
-        <ReferencePlayer clip={clip} />
+        <ReferencePlayer clip={clip} transportAction={onRecreate && (
+          <button type="button" className="secondary" aria-haspopup="dialog" disabled={!ready} onClick={() => {
+            dialog.current.close()
+            onRecreate(clip)
+          }}>Recreate</button>
+        )} />
         <p className="reference-credit">Video by <a href={clip.source} target="_blank" rel="noreferrer">{clip.credit} on Pexels</a></p>
       </>}
     </dialog>
@@ -543,11 +720,13 @@ function StartCue({ label, value, max, onChange, cues = [] }) {
   </div>
 }
 
-function ReferenceComparison({ attempt, notes, uploadOnly, onAlign, onUpload }) {
+function ReferenceComparison({ attempt, notes, uploadOnly, recreateClip, onAlign, onUpload }) {
   // Start cues are saved on the attempt: one practice cue, plus one cue for each reference clip used.
   const saved = attempt.referenceAlign
-  const [selected, setSelected] = useState(() => uploadOnly ? 'upload' :
-    referenceById(saved?.clipId)?.id || referenceClips.find(clip => clip.id !== attempt.referenceId).id)
+  const [selected, setSelected] = useState(() => {
+    if (uploadOnly) return attempt.referenceFile ? 'upload' : recreateClip?.id || 'upload'
+    return referenceById(saved?.clipId)?.id || recreateClip?.id || referenceClips.find(clip => clip.id !== attempt.referenceId).id
+  })
   const clip = referenceById(selected)
   const referenceFile = uploadOnly ? attempt.referenceFile : null
   const referenceUrl = useAttemptUrl({ file: referenceFile, referenceId: clip?.id })
@@ -681,11 +860,12 @@ function ReferenceComparison({ attempt, notes, uploadOnly, onAlign, onUpload }) 
     setReferenceError('')
     setPlaying(false)
     setReferenceDuration(0)
+    setSelected('upload')
     setOffsets(current => ({ ...current, reference: 0 }))
     referenceCues.current = { ...referenceCues.current, upload: 0 }
     clock.current = 0
     setTime(0)
-    onUpload(file, { clipId: selected, practice: offsets.practice, reference: referenceCues.current })
+    onUpload(file, { clipId: 'upload', practice: offsets.practice, reference: referenceCues.current })
   }
 
   return <div className="sync-compare">
@@ -703,12 +883,12 @@ function ReferenceComparison({ attempt, notes, uploadOnly, onAlign, onUpload }) 
       </section>
       <section className="card video-card">
         {uploadOnly ? <>
-          <div className="video-heading"><h2>Reference clip</h2>{referenceFile && <small title={referenceFile.name}>{referenceFile.name}</small>}</div>
+          <div className="video-heading"><h2>Reference clip</h2><small>{referenceFile?.name || clip?.name}</small></div>
           <input ref={referenceInput} type="file" accept="video/*,.mp4,.mov,.webm,.m4v,.ogv" hidden onChange={uploadReference} />
-          <div className={referenceFile ? undefined : 'empty-practice'}>
-            {!referenceFile && <p>Upload a video to compare it with this attempt.</p>}
+          <div className={referenceFile || clip ? undefined : 'empty-practice'}>
+            {!referenceFile && !clip && <p>Upload a video to compare it with this attempt.</p>}
             <button className="secondary" type="button" onClick={() => referenceInput.current.click()}>
-              <Icon name="upload" size={17} />{referenceFile ? 'Replace reference video' : 'Upload reference video'}
+              <Icon name="upload" size={17} />{referenceFile || clip ? 'Replace reference video' : 'Upload reference video'}
             </button>
           </div>
           {referenceError && <p className="status" role="status">{referenceError}</p>}
@@ -812,6 +992,7 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
   const upload = useRef(null)
   const dialog = useRef(null)
   const login = useRef(null)
+  const [recreateSource, setRecreateSource] = useState(null)
   const persisted = useRef(initialPractice)
 
   useEffect(() => {
@@ -834,7 +1015,7 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
     if (!ready || persisted.current === practice) return
     let active = true
     savePractice(practice, accountId).catch(() => {
-      if (active) setMessage('Your changes could not be saved on this device. Keep this tab open to continue this session.')
+      if (active) setMessage('Your changes could not be saved. Keep this tab open to continue this session.')
     })
     return () => { active = false }
   }, [practice, ready, accountId])
@@ -864,6 +1045,7 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
   const attempt = group.find(item => item.id === activeId) || group[0]
   const attemptNotes = practice.notes.filter(note => note.attempt === attempt?.id).sort((a, b) => a.time - b.time)
   const solo = project.mode === 'Solo'
+  const recreateClip = referenceById(project.recreateClipId)
   const coachReview = view === 'coach'
   const reviewer = coachReview ? 'Coach' : dancer
   const dancerNotes = attemptNotes.filter(note => note.dancer === reviewer)
@@ -879,8 +1061,13 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
     setPage('review')
   }
 
-  function createProject(name, mode, reviewMode, file, duration) {
-    const next = { id: crypto.randomUUID(), name, mode, reviewMode }
+  function startPractice(clip = null) {
+    setRecreateSource(clip)
+    dialog.current.showModal()
+  }
+
+  function createProject(name, mode, reviewMode, file, duration, recreateClipId) {
+    const next = { id: crypto.randomUUID(), name, mode, reviewMode, ...(recreateClipId && { recreateClipId }) }
     const sampleId = mode === 'Solo' ? 'freestyle' : 'contemporary'
     const firstAttempt = {
       id: crypto.randomUUID(),
@@ -891,7 +1078,7 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
     setPractice(current => ({
       ...current,
       projects: [...current.projects, next],
-      attempts: [...current.attempts, firstAttempt],
+      attempts: recreateClipId ? current.attempts : [...current.attempts, firstAttempt],
     }))
     openProject(next)
   }
@@ -1013,7 +1200,6 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
       <header className="site-header">
         <button className="brand" type="button" onClick={() => setPage('welcome')}><span className="brand-icon"><Icon name="logo" size={23} /></span><span>Dance <strong>Replay</strong></span></button>
         <div className="header-actions">
-          <button className="header-projects" type="button" onClick={() => setPage('dashboard')} aria-current={page === 'dashboard' ? 'page' : undefined}>Projects <Icon name="arrow" size={16} /></button>
           {profile && <>
             <span className="account-name" title={profile.username}>{profile.username}</span>
             <button className="text-button sign-out" type="button" disabled={signingOut} onClick={() => { setPage('welcome'); setSigningOut(true) }}>Sign out</button>
@@ -1023,29 +1209,27 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
 
       {page === 'welcome' && <main className="welcome">
         <div className="welcome-content">
-          <p className="eyebrow">Practice with perspective</p>
-          <h1>See your practice from more angles</h1>
-          <p className="welcome-description">Replay solo, partner, and group practice. Mark the moments that matter and see what changes on the next attempt.</p>
+          <h1>Dance better with <span className="welcome-app-name">Dance Replay</span></h1>
+          <p className="welcome-description">Replay solo, partner, and group practice.</p>
           <div className="welcome-actions">
             {profile ? <button type="button" className="primary" onClick={() => setPage('dashboard')}>Open workspace <Icon name="arrow" /></button> :
               <button type="button" className="primary" aria-haspopup="dialog" onClick={openLogin}>Log in <Icon name="arrow" /></button>}
-            {!profile && <button type="button" className="text-button" onClick={() => openProject(sampleProject)}>Try the demo <Icon name="play" size={17} /></button>}
           </div>
         </div>
         <img className="welcome-image" src={rehearsalPhoto} alt="Three dancers rehearsing a contemporary phrase in a studio" width="1300" />
+        <ReferenceLibrary onRecreate={profile ? startPractice : undefined} ready={ready} />
       </main>}
 
       {page === 'dashboard' && <main className="dashboard">
         <div className="dashboard-heading">
-          <div><p className="eyebrow">Practice with perspective</p><h1 ref={pageHeading} tabIndex={-1}>Review your dance practice</h1></div>
-          <p><Icon name="lock" size={16} /> Projects are saved on this device.</p>
+          <h1 ref={pageHeading} tabIndex={-1}>Review your dance practice</h1>
         </div>
+        {accountId && <CoachInbox accountId={accountId} />}
         {message && <div className="status" role="status">{message}</div>}
         {notice && <div className="status saved" role="status"><Icon name="check" size={16} /> {notice}</div>}
-        <button className="start-practice" type="button" disabled={!ready} onClick={() => dialog.current.showModal()}>
+        <button className="start-practice" type="button" disabled={!ready} onClick={() => startPractice()}>
           <span className="start-icon"><Icon name="plus" size={26} /></span>
           <span><strong>Start a practice</strong><small>Choose solo, partner, or group and add a recording.</small></span>
-          <Icon name="arrow" size={22} />
         </button>
         <div className="project-bar"><h2>Your projects</h2>
           <div className="project-filters" aria-label="Filter projects">{['All', ...Object.keys(modes)].map(item =>
@@ -1060,62 +1244,60 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
           })}
         </div>
         {ready && filtered.length === 0 && <p className="project-empty">No {filter.toLowerCase()} projects yet. Start a practice to add one.</p>}
-        <ReferenceLibrary />
+        <ReferenceLibrary onRecreate={startPractice} ready={ready} />
       </main>}
 
-      {page === 'review' && <>
-        <aside className="sidebar">
-          <div className="sidebar-main">
-            <button className="text-button back-projects" type="button" onClick={() => setPage('dashboard')}><Icon name="arrow" size={17} /> All projects</button>
-          </div>
-          <div className="sidebar-footer"><Icon name="lock" size={16} /><div><strong>On this device</strong><small>Videos and cue notes stay in this browser.</small></div></div>
-        </aside>
-
-        <main className="workspace">
-          <input ref={upload} type="file" accept="video/*,.mp4,.mov,.webm,.m4v,.ogv" hidden onChange={addVideo} />
-          <header className="workspace-header">
-            <div className="page-title"><p className="eyebrow">{project.demo ? 'Sample practice' : `${project.mode} practice`}</p><h1 ref={pageHeading} tabIndex={-1}>{project.name}</h1><p>{project.demo ? 'Explore where two dancers notice the same cue.' : 'Review a clip, mark your cues, and compare attempts.'}</p></div>
-            {!project.demo && <button type="button" className="secondary" disabled={!ready} onClick={deleteProject}>Delete project</button>}
-          </header>
-          {message && <div className="status" role="status">{message}</div>}
-          {!attempt ? <section className="card empty-practice">
+      {page === 'review' && <main className="workspace">
+        <input ref={upload} type="file" accept="video/*,.mp4,.mov,.webm,.m4v,.ogv" hidden onChange={addVideo} />
+        <button className="text-button back-projects" type="button" onClick={() => setPage('dashboard')}><Icon name="arrow" size={17} /> All projects</button>
+        <header className="workspace-header">
+          <div className="page-title"><p className="eyebrow">{project.demo ? 'Sample practice' : `${project.mode} practice`}</p><h1 ref={pageHeading} tabIndex={-1}>{project.name}</h1>{project.demo && <p>Explore where two dancers notice the same cue.</p>}</div>
+          {!project.demo && <button type="button" className="secondary" disabled={!ready} onClick={deleteProject}>Delete project</button>}
+        </header>
+        {message && <div className="status" role="status">{message}</div>}
+        {!attempt ? <div className={recreateClip ? 'attempt-comparison' : undefined}>
+          <section className="card empty-practice">
             <span className="start-icon"><Icon name="film" size={24} /></span>
             <h2>Add your first attempt</h2><p>Choose a recording to start reviewing your practice.</p>
-            <button className="primary" type="button" onClick={() => upload.current.click()}><Icon name="upload" size={17} /> Choose video</button>
-          </section> : <>
-            <nav className="views" aria-label="Review views">{views.map(tab => solo && tab.id === 'cues' ? { id: 'coach', icon: 'comment', label: 'Coach reviews' } : tab).map(tab =>
-              <button type="button" className={view === tab.id ? 'active' : ''} aria-current={view === tab.id ? 'page' : undefined} key={tab.id} onClick={() => changeView(tab.id)}><Icon name={tab.icon} size={17} /><span>{tab.label}</span></button>
-            )}</nav>
-            {group.length > 1 && view !== 'attempts' && <label className="attempt-selector">Attempt
-              <select value={attempt.id} onChange={event => selectAttempt(event.target.value, view)}>
-                {group.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>}
-            {(view === 'review' || coachReview) && <div className="review-layout" key={view}>
-              <div className="card video-card">
-                <div className="video-heading"><h2>{attempt.name}</h2>{attempt.file && <small title={attempt.file.name}>{attempt.file.name}</small>}</div>
-                <Player key={attempt.id} attempt={attempt} notes={dancerNotes} seek={seek} onTime={setTime} shortcuts />
-              </div>
-              <CueReview key={attempt.id} notes={dancerNotes} people={participants} dancer={reviewer} time={time} onDancer={setDancer} onJump={time => setSeek({ time })} onSave={updateCue}
-                coachProject={coachReview ? project : null}
-                onDelete={deleteCue} />
-            </div>}
-            {view === 'cues' && <CueComparison key={attempt.id} attempt={attempt} notes={attemptNotes} people={participants} showOutcomes={hasScoredSummary(project)} onOutcome={setOutcome} />}
-            {view === 'summary' && <ReviewSummary project={project} attempt={attempt} attempts={group} notes={attemptNotes} allNotes={practice.notes} onReview={reviewMoment} onOutcome={setOutcome} onFinish={finishReview} />}
-            {view === 'reference' && <ReferenceComparison key={attempt.id} attempt={attempt} notes={attemptNotes} uploadOnly={solo}
-              onAlign={alignment => saveAlignment(attempt.id, alignment)}
-              onUpload={(file, alignment) => saveReferenceUpload(attempt.id, file, alignment)} />}
-            {view === 'attempts' && <AttemptComparison attempts={group} attempt={attempt} notes={attemptNotes}
-              onSelect={id => selectAttempt(id, 'attempts')} onUpload={project.demo ? undefined : () => upload.current.click()} canUpload={ready && !project.demo} />}
-          </>}
-        </main>
-      </>}
+            <button className="primary" type="button" disabled={!ready} onClick={() => upload.current.click()}><Icon name="upload" size={17} /> Choose video</button>
+          </section>
+          {recreateClip && <section className="card video-card">
+            <div className="video-heading"><h2>Compare reference</h2><small>{recreateClip.name}</small></div>
+            <ReferencePlayer clip={recreateClip} />
+          </section>}
+        </div> : <>
+          <nav className="views" aria-label="Review views">{views.map(tab => solo && tab.id === 'cues' ? { id: 'coach', icon: 'comment', label: 'Coach reviews' } : tab).map(tab =>
+            <button type="button" className={view === tab.id ? 'active' : ''} aria-current={view === tab.id ? 'page' : undefined} key={tab.id} onClick={() => changeView(tab.id)}><Icon name={tab.icon} size={17} /><span>{tab.label}</span></button>
+          )}</nav>
+          {group.length > 1 && view !== 'attempts' && <label className="attempt-selector">Attempt
+            <select value={attempt.id} onChange={event => selectAttempt(event.target.value, view)}>
+              {group.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>}
+          {(view === 'review' || coachReview) && <div className="review-layout" key={view}>
+            <div className="card video-card">
+              <div className="video-heading"><h2>{attempt.name}</h2>{attempt.file && <small title={attempt.file.name}>{attempt.file.name}</small>}</div>
+              <Player key={attempt.id} attempt={attempt} notes={dancerNotes} seek={seek} onTime={setTime} shortcuts />
+            </div>
+            <CueReview key={attempt.id} notes={dancerNotes} people={participants} dancer={reviewer} time={time} onDancer={setDancer} onJump={time => setSeek({ time })} onSave={updateCue}
+              coachProject={coachReview ? project : null} profile={profile}
+              onDelete={deleteCue} />
+          </div>}
+          {view === 'cues' && <CueComparison key={attempt.id} attempt={attempt} notes={attemptNotes} people={participants} showOutcomes={hasScoredSummary(project)} onOutcome={setOutcome} />}
+          {view === 'summary' && <ReviewSummary project={project} attempt={attempt} attempts={group} notes={attemptNotes} allNotes={practice.notes} onReview={reviewMoment} onOutcome={setOutcome} onFinish={finishReview} />}
+          {view === 'reference' && <ReferenceComparison key={attempt.id} attempt={attempt} notes={attemptNotes} uploadOnly={solo} recreateClip={recreateClip}
+            onAlign={alignment => saveAlignment(attempt.id, alignment)}
+            onUpload={(file, alignment) => saveReferenceUpload(attempt.id, file, alignment)} />}
+          {view === 'attempts' && <AttemptComparison attempts={group} attempt={attempt} notes={attemptNotes}
+            onSelect={id => selectAttempt(id, 'attempts')} onUpload={project.demo ? undefined : () => upload.current.click()} canUpload={ready && !project.demo} />}
+        </>}
+      </main>}
       {deletedCue && <div className="toast" role="status">Cue at {cueTimestamp(deletedCue.time)} deleted <button type="button" onClick={undoDelete}>Undo</button></div>}
       <AccountDialog dialog={login} mode={accountMode} onModeChange={setAccountMode} onContinue={account => {
         if (account) onAccountLogin(account)
         else setPage('dashboard')
       }} />
-      <PracticeSetup dialog={dialog} Icon={Icon} onCreate={createProject} />
+      <PracticeSetup dialog={dialog} Icon={Icon} onCreate={createProject} recreateClip={recreateSource} />
     </div>
   )
 }

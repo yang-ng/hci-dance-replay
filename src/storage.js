@@ -20,6 +20,20 @@ async function readRecord(key) {
   }
 }
 
+async function readRecordsWithPrefix(prefix) {
+  const db = await openDatabase()
+  try {
+    return await new Promise((resolve, reject) => {
+      const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`)
+      const request = db.transaction('practice').objectStore('practice').getAll(range)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+  } finally {
+    db.close()
+  }
+}
+
 async function writeRecord(method, key, value) {
   const db = await openDatabase()
   try {
@@ -80,4 +94,24 @@ export async function authenticateLocalAccount(username, password) {
   let difference = 0
   for (let i = 0; i < candidate.length; i++) difference |= candidate[i] ^ record.hash[i]
   return difference === 0 ? record.profile : null
+}
+
+export async function listLocalUsers() {
+  const accounts = await readRecordsWithPrefix('account:')
+  return accounts.map(({ profile }) => profile)
+}
+
+export function sendCoachInvitation({ sender, recipient, project }) {
+  const key = `coach-invite:${recipient.id}:${sender.id}:${project.id}`
+  return writeRecord('put', key, {
+    id: key,
+    senderName: sender.username,
+    projectName: project.name,
+    sentAt: Date.now(),
+  })
+}
+
+export async function loadCoachInvitations(accountId) {
+  const invitations = await readRecordsWithPrefix(`coach-invite:${accountId}:`)
+  return invitations.sort((first, second) => second.sentAt - first.sentAt)
 }

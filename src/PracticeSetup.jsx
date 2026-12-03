@@ -10,7 +10,7 @@ const referenceMode = { id: 'reference', title: 'Reference comparison', descript
 const reviewModes = {
   Solo: [
     { id: 'self', title: 'Self-review', description: 'Reflect on your practice with timestamped notes.', icon: 'comment' },
-    { id: 'coach', title: 'Coach review', description: 'Watch with a coach and enter feedback on this device.', icon: 'comment' },
+    { id: 'coach', title: 'Coach review', description: 'Watch with a coach and enter feedback together.', icon: 'comment' },
     referenceMode,
   ],
   Partner: [
@@ -18,7 +18,7 @@ const reviewModes = {
     referenceMode,
   ],
   Group: [
-    { id: 'group', title: 'Group review', description: 'Capture each dancer’s observations on this device.', icon: 'comment' },
+    { id: 'group', title: 'Group review', description: 'Capture each dancer’s observations.', icon: 'comment' },
     referenceMode,
   ],
 }
@@ -133,7 +133,7 @@ function Camera({ Icon, onUse }) {
   </div>
 }
 
-export default function PracticeSetup({ dialog, Icon, onCreate }) {
+export default function PracticeSetup({ dialog, Icon, onCreate, recreateClip }) {
   const [step, setStep] = useState(0)
   const [format, setFormat] = useState('')
   const [reviewMode, setReviewMode] = useState('')
@@ -160,7 +160,7 @@ export default function PracticeSetup({ dialog, Icon, onCreate }) {
     reset()
   }
 
-  const titles = ['Start a practice', `Choose a ${format.toLowerCase()} mode`, 'Add your practice video', 'Record your practice']
+  const titles = [recreateClip ? `Recreate ${recreateClip.name}` : 'Start a practice', `Choose a ${format.toLowerCase()} mode`, 'Add your practice video', 'Record your practice']
   const descriptions = [
     'Choose solo, partner, or group practice.',
     'Choose what you want to focus on in this review.',
@@ -174,7 +174,15 @@ export default function PracticeSetup({ dialog, Icon, onCreate }) {
     <p id="create-description">{descriptions[step]}</p>
     <button type="button" className="login-close" onClick={() => { dialog.current.close(); reset() }} aria-label="Close practice setup">×</button>
     {step === 0 && <div className="setup-formats">
-      {formats.map(item => <Option key={item.id} Icon={Icon} title={`${item.id} practice`} description={item.description} count={item.count} variant={item.id.toLowerCase()} onClick={() => { setFormat(item.id); setStep(1) }} />)}
+      {formats.map(item => <Option key={item.id} Icon={Icon} title={`${item.id} practice`} description={item.description} count={item.count} variant={item.id.toLowerCase()} onClick={() => {
+        if (recreateClip) {
+          onCreate(recreateClip.name, item.id, 'reference', null, undefined, recreateClip.id)
+          dialog.current.close()
+          return
+        }
+        setFormat(item.id)
+        setStep(1)
+      }} />)}
     </div>}
     {step === 1 && <div className="setup-modes">
       {reviewModes[format].map(item => <Option key={item.id} Icon={Icon} {...item} onClick={() => { setReviewMode(item.id); setStep(2) }} />)}
