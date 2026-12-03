@@ -39,10 +39,6 @@ export default function AccountDialog({ dialog, mode, onModeChange, onContinue }
     setBusy(true)
     setError('')
     try {
-      if (!creating && name.toLowerCase() === 'demo' && password === 'dance-replay') {
-        enterWorkspace(null)
-        return
-      }
       const profile = creating ? await createLocalAccount(name, password) : await authenticateLocalAccount(name, password)
       if (profile) enterWorkspace(profile)
       else setError(creating ? 'That username is already taken in this browser.' : 'The username or password doesn’t match.')
@@ -53,11 +49,10 @@ export default function AccountDialog({ dialog, mode, onModeChange, onContinue }
     }
   }
 
-  return <dialog ref={dialog} className="login-dialog" aria-labelledby="login-title" aria-describedby="login-description"
+  return <dialog ref={dialog} className="login-dialog" aria-labelledby="login-title"
     onClose={clear} onCancel={event => { if (busy) event.preventDefault() }}>
     <p className="eyebrow">{creating ? 'New user' : 'Welcome back'}</p>
     <h2 id="login-title">{creating ? 'Create your Dance Replay account' : 'Log in to Dance Replay'}</h2>
-    <p id="login-description">{creating ? 'Choose a username and password to create your account.' : 'Pick up your reviews, comments, and practice projects.'}</p>
     <form onSubmit={submit} aria-busy={busy}>
       <label className="login-field">Username
         <input ref={usernameInput} name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="Enter your username" value={username} maxLength={32} required disabled={busy} onChange={event => { setUsername(event.target.value); setError('') }} />
@@ -77,7 +72,6 @@ export default function AccountDialog({ dialog, mode, onModeChange, onContinue }
         onModeChange(creating ? 'login' : 'create')
         usernameInput.current?.focus()
       }}>{creating ? 'Back to log in' : 'Create a new user'}</button>
-      {!creating && <button type="button" className="text-button" disabled={busy} onClick={() => enterWorkspace(null)}>Continue as demo user</button>}
     </div>
     <button type="button" className="login-close" disabled={busy} aria-label="Close account dialog" onClick={() => dialog.current.close()}>×</button>
   </dialog>

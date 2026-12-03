@@ -101,17 +101,103 @@ export async function listLocalUsers() {
   return accounts.map(({ profile }) => profile)
 }
 
-export function sendCoachInvitation({ sender, recipient, project }) {
-  const key = `coach-invite:${recipient.id}:${sender.id}:${project.id}`
-  return writeRecord('put', key, {
-    id: key,
-    senderName: sender.username,
-    projectName: project.name,
-    sentAt: Date.now(),
+function invitationRecord(invitation) {
+  const [, recipientId, senderId, projectId] = invitation.id.split(':')
+  return { status: 'pending', role: 'coach', ...invitation, recipientId, senderId, projectId }
+}
+
+function changeInvitation(id, update) {
+  return openDatabase().then(async db => {
+    try {
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction('practice', 'readwrite')
+        const store = transaction.objectStore('practice')
+        const request = store.get(id)
+        request.onsuccess = () => {
+          const next = update(request.result && invitationRecord(request.result))
+          if (next) store.put(next, id)
+        }
+        transaction.oncomplete = resolve
+        transaction.onabort = () => reject(transaction.error)
+      })
+    } finally {
+      db.close()
+    }
   })
 }
 
-export async function loadCoachInvitations(accountId) {
-  const invitations = await readRecordsWithPrefix(`coach-invite:${accountId}:`)
-  return invitations.sort((first, second) => second.sentAt - first.sentAt)
+export function sendReviewInvitation({ sender, recipient, project }) {
+  const id = `coach-invite:${recipient.id}:${sender.id}:${project.id}`
+  return changeInvitation(id, existing => existing && existing.status !== 'ignored' ? null : {
+    id,
+    senderName: sender.username,
+    recipientName: recipient.username,
+    projectName: project.name,
+    role: project.mode === 'Group' ? 'group' : project.mode === 'Partner' ? 'partner' : 'coach',
+    sentAt: Date.now(),
+    status: 'pending',
+  })
+}
+
+export async function respondToReviewInvitation(invitationId, profile, status) {
+  if (status === 'accepted') {
+    const record = await readRecord(invitationId)
+    if (!record) throw new Error('This invitation is no longer available.')
+    const invite = invitationRecord(record)
+    if (invite.recipientId !== profile.id) throw new Error('This invitation is no longer available.')
+    if (invite.status === 'pending') {
+      const practice = await loadPractice(invite.senderId)
+      if (!practice?.projects?.some(project => project.id === invite.projectId)) {
+        throw new Error('This project is no longer available. You can ignore the invitation.')
+      }
+    }
+  }
+  return changeInvitation(invitationId, invitation => {
+    if (invitation?.recipientId !== profile.id || invitation.status !== 'pending') return null
+    return { ...invitation, status, recipientName: profile.username }
+  })
+}
+
+export async function loadReviewConnections(accountId) {
+  const all = (await readRecordsWithPrefix('coach-invite:')).map(invitationRecord)
+  const incoming = all.filter(item => item.recipientId === accountId)
+  const outgoing = all.filter(item => item.senderId === accountId && item.status === 'accepted')
+  const accepted = incoming.filter(item => item.status === 'accepted')
+  const workspaces = new Map()
+  const shared = await Promise.all(accepted.map(async invite => {
+    if (!workspaces.has(invite.senderId)) workspaces.set(invite.senderId, loadPractice(invite.senderId))
+    const practice = await workspaces.get(invite.senderId)
+    const project = practice?.projects?.find(item => item.id === invite.projectId)
+    if (!project) return null
+    const attempts = practice.attempts.filter(attempt => attempt.projectId === project.id)
+    const attemptIds = new Set(attempts.map(attempt => attempt.id))
+    const sharedField = invite.role === 'group' ? 'sharedWithGroup' : invite.role === 'partner' ? 'sharedWithPartner' : 'sharedWithCoaches'
+    const dancerComments = practice.notes.filter(note => note[sharedField] === true && attemptIds.has(note.attempt))
+    return {
+      project: { ...project, id: invite.id, reviewInvite: invite },
+      attempts,
+      dancerComments,
+      otherMembers: invite.role === 'group' ? all.filter(member =>
+        member.role === 'group' && member.status === 'accepted' && member.id !== invite.id &&
+        member.senderId === invite.senderId && member.projectId === invite.projectId
+      ) : [],
+    }
+  }))
+  const feedback = await Promise.all([...accepted, ...outgoing, ...shared.flatMap(item => item?.otherMembers || [])].map(async invite =>
+    [invite.id, await readRecordsWithPrefix(`coach-note:${invite.id}:`)]))
+  return {
+    pending: incoming.filter(item => item.status === 'pending').sort((a, b) => b.sentAt - a.sentAt),
+    outgoing,
+    shared: shared.filter(Boolean),
+    feedback: Object.fromEntries(feedback),
+  }
+}
+
+export async function saveReviewFeedback(invitationId, accountId, note) {
+  const record = await readRecord(invitationId)
+  const invite = record && invitationRecord(record)
+  if (invite?.status !== 'accepted' || invite.recipientId !== accountId) {
+    throw new Error('Review invitation is unavailable')
+  }
+  await writeRecord('put', `coach-note:${invite.id}:${note.id}`, note)
 }
