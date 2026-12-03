@@ -106,7 +106,7 @@ function invitationRecord(invitation) {
   return { status: 'pending', role: 'coach', ...invitation, recipientId, senderId, projectId }
 }
 
-function changeInvitation(id, update) {
+function changeRecord(id, update) {
   return openDatabase().then(async db => {
     try {
       await new Promise((resolve, reject) => {
@@ -114,7 +114,7 @@ function changeInvitation(id, update) {
         const store = transaction.objectStore('practice')
         const request = store.get(id)
         request.onsuccess = () => {
-          const next = update(request.result && invitationRecord(request.result))
+          const next = update(request.result)
           if (next) store.put(next, id)
         }
         transaction.oncomplete = resolve
@@ -128,7 +128,7 @@ function changeInvitation(id, update) {
 
 export function sendReviewInvitation({ sender, recipient, project }) {
   const id = `coach-invite:${recipient.id}:${sender.id}:${project.id}`
-  return changeInvitation(id, existing => existing && existing.status !== 'ignored' ? null : {
+  return changeRecord(id, existing => existing && existing.status !== 'ignored' ? null : {
     id,
     senderName: sender.username,
     recipientName: recipient.username,
@@ -136,7 +136,7 @@ export function sendReviewInvitation({ sender, recipient, project }) {
     role: project.mode === 'Group' ? 'group' : project.mode === 'Partner' ? 'partner' : 'coach',
     sentAt: Date.now(),
     status: 'pending',
-  })
+  }).then(notifySocialChange)
 }
 
 export async function respondToReviewInvitation(invitationId, profile, status) {
@@ -152,10 +152,11 @@ export async function respondToReviewInvitation(invitationId, profile, status) {
       }
     }
   }
-  return changeInvitation(invitationId, invitation => {
+  return changeRecord(invitationId, record => {
+    const invitation = record && invitationRecord(record)
     if (invitation?.recipientId !== profile.id || invitation.status !== 'pending') return null
     return { ...invitation, status, recipientName: profile.username }
-  })
+  }).then(notifySocialChange)
 }
 
 export async function loadReviewConnections(accountId) {
@@ -200,4 +201,95 @@ export async function saveReviewFeedback(invitationId, accountId, note) {
     throw new Error('Review invitation is unavailable')
   }
   await writeRecord('put', `coach-note:${invite.id}:${note.id}`, note)
+}
+
+const socialChannel = 'dance-replay-social'
+
+function notifySocialChange() {
+  if (typeof BroadcastChannel === 'undefined') return
+  const channel = new BroadcastChannel(socialChannel)
+  channel.postMessage('changed')
+  channel.close()
+}
+
+export function subscribeSocialChanges(onChange) {
+  if (typeof BroadcastChannel === 'undefined') return () => {}
+  const channel = new BroadcastChannel(socialChannel)
+  channel.onmessage = onChange
+  return () => channel.close()
+}
+
+export function saveProfileDetails(accountId, details) {
+  return writeRecord('put', `profile:${accountId}`, details).then(notifySocialChange)
+}
+
+function conversationId(firstId, secondId) {
+  return [firstId, secondId].sort().join(':')
+}
+
+export async function sendFriendRequest(profile, username) {
+  const account = await readRecord(`account:${username.trim().toLowerCase()}`)
+  if (!account || account.profile.id === profile.id) throw new Error('Choose another username registered in this browser.')
+  const recipient = account.profile
+  const id = conversationId(profile.id, recipient.id)
+  await changeRecord(`friend:${id}`, existing => existing && existing.status !== 'ignored' ? null : {
+    id,
+    senderId: profile.id,
+    recipientId: recipient.id,
+    status: 'pending',
+    sentAt: Date.now(),
+  })
+  notifySocialChange()
+}
+
+export function respondToFriendRequest(id, accountId, status) {
+  return changeRecord(`friend:${id}`, request => request?.recipientId === accountId && request.status === 'pending'
+    ? { ...request, status } : null).then(notifySocialChange)
+}
+
+export async function loadSocial(accountId) {
+  const [directory, requests, details] = await Promise.all([
+    listLocalUsers(), readRecordsWithPrefix('friend:'), readRecord(`profile:${accountId}`),
+  ])
+  const users = new Map(directory.map(user => [user.id, user]))
+  const connections = requests.filter(item => item.senderId === accountId || item.recipientId === accountId)
+    .flatMap(item => {
+      const other = users.get(item.senderId === accountId ? item.recipientId : item.senderId)
+      return other ? [{ ...item, other }] : []
+    })
+
+  const friends = await Promise.all(connections.filter(item => item.status === 'accepted').map(async item => {
+    const [messages, friendDetails] = await Promise.all([
+      readRecordsWithPrefix(`dm:${item.id}:`), readRecord(`profile:${item.other.id}`),
+    ])
+    messages.sort((a, b) => a.sentAt - b.sentAt || a.id.localeCompare(b.id))
+    return { ...item.other, details: friendDetails, messages }
+  }))
+
+  return {
+    details: details || {},
+    friends,
+    incoming: connections.filter(item => item.status === 'pending' && item.recipientId === accountId),
+    outgoing: connections.filter(item => item.status === 'pending' && item.senderId === accountId),
+    unreadCount: friends.reduce((count, friend) =>
+      count + friend.messages.filter(item => item.recipientId === accountId && !item.read).length, 0),
+  }
+}
+
+export async function sendDirectMessage(senderId, recipientId, text) {
+  const value = text.trim()
+  if (!value || value.length > 1000) throw new Error('Enter a message up to 1,000 characters.')
+  const conversation = conversationId(senderId, recipientId)
+  const connection = await readRecord(`friend:${conversation}`)
+  if (connection?.status !== 'accepted') throw new Error('You can only message accepted friends.')
+  const id = `dm:${conversation}:${crypto.randomUUID()}`
+  await writeRecord('add', id, { id, senderId, recipientId, text: value, sentAt: Date.now(), read: false })
+  notifySocialChange()
+}
+
+export async function markMessagesRead(accountId, messages) {
+  if (!messages.length) return
+  await Promise.all(messages.map(message => changeRecord(message.id, stored =>
+    stored?.recipientId === accountId && !stored.read ? { ...stored, read: true } : null)))
+  notifySocialChange()
 }

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { demoAttempts, demoNotes, drawDemo } from './demo.js'
-import { listLocalUsers, loadReviewConnections, loadPractice, respondToReviewInvitation, saveReviewFeedback, savePractice, sendReviewInvitation } from './storage.js'
+import { listLocalUsers, loadReviewConnections, loadPractice, respondToReviewInvitation, saveReviewFeedback, savePractice, sendReviewInvitation, subscribeSocialChanges } from './storage.js'
 import PracticeSetup, { Camera, isVideo } from './PracticeSetup.jsx'
 import { referenceById, referenceClips } from './reference.js'
+import ReferenceFeed from './ReferenceFeed.jsx'
+import { MessagesDialog, ProfilePage, SocialHeader, useSocial } from './Social.jsx'
 import AccountDialog from './AccountDialog.jsx'
 import danceIllustration from './assets/rehearsal.jpg'
 import './styles.css'
@@ -53,6 +55,9 @@ const icons = {
   review: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8m-4-4v4m-2-13 5 3-5 3z" /></>,
   cues: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2.5" fill="var(--icon-bg, white)" /><circle cx="15" cy="17" r="2.5" fill="var(--icon-bg, white)" /></>,
   arrow: <path d="M5 12h14m-5-5 5 5-5 5" />,
+  heart: <path d="M20.8 8.6c0 4.3-8.8 9.3-8.8 9.3s-8.8-5-8.8-9.3a4.6 4.6 0 0 1 8.8-1.8 4.6 4.6 0 0 1 8.8 1.8Z" />,
+  bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
+  bookmark: <path d="M6 4h12v16l-6-4-6 4Z" />,
   comment: <path d="M20 11a7 7 0 0 1-7 7H7l-4 3 1-6a7 7 0 0 1-1-4 7 7 0 0 1 7-7h3a7 7 0 0 1 7 7Z" />,
   summary: <path d="M5 20V11M12 20V4M19 20v-6" />,
   check: <path d="m5 12 5 5 9-10" />,
@@ -443,7 +448,7 @@ function ReviewAccountInvitation({ project, profile }) {
 
 const emptyReviewConnections = { pending: [], outgoing: [], shared: [], feedback: {} }
 
-function ReviewInbox({ title, invitations, onRespond, error, ready }) {
+function ReviewInbox({ id, title, invitations, onRespond, error, ready }) {
   const titleId = useId()
   const [responding, setResponding] = useState(null)
   const [responseError, setResponseError] = useState('')
@@ -461,7 +466,7 @@ function ReviewInbox({ title, invitations, onRespond, error, ready }) {
   }
 
   if (!invitations.length && !error && !responseError) return null
-  return <section className="card summary-section" aria-labelledby={titleId}>
+  return <section id={id} className="card summary-section" aria-labelledby={titleId} tabIndex={-1}>
     <h2 id={titleId}>{title}</h2>
     {(responseError || error) && <p role="alert">{responseError || error}</p>}
     <ul className="moment-list">
@@ -715,25 +720,17 @@ function ReferencePlayer({ clip, transportAction }) {
     transportAction={transportAction} />
 }
 
-function ReferenceLibrary({ onRecreate, onLogIn, ready }) {
+function ReferenceLibrary({ onRecreate, onLogIn, onViewMore, ready }) {
   const [clip, setClip] = useState(null)
   const dialog = useRef(null)
-
-  const [firstClip, setFirstClip] = useState(0)
-  const clipsPerPage = 3
-  const visibleClips = Array.from({ length: clipsPerPage }, (_, index) =>
-    referenceClips[(firstClip + index) % referenceClips.length])
 
   return <section className="reference-library" aria-labelledby="reference-title">
     <div className="project-bar">
       <h2 id="reference-title">{onRecreate ? 'Reference dance clips' : 'Trending videos'}</h2>
-      <button type="button" className="secondary" aria-label={onLogIn ? 'Refresh trending videos' : 'Refresh reference dance clips'}
-        onClick={() => setFirstClip(index => (index + clipsPerPage) % referenceClips.length)}>
-        <Icon name="loop" size={17} /> Refresh
-      </button>
+      <button type="button" className="text-button view-more-clips" onClick={onViewMore}>View more</button>
     </div>
     <div className="project-grid" aria-live="polite">
-      {visibleClips.map(item => <article className="reference-card" key={item.id}>
+      {referenceClips.slice(0, 3).map(item => <article className="reference-card" key={item.id}>
         <button type="button" className="reference-play" aria-label={`Open ${item.name}`} aria-haspopup="dialog" onClick={() => {
           setClip(item)
           dialog.current.showModal()
@@ -1015,6 +1012,12 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
   const [accountMode, setAccountMode] = useState('login')
   const [signingOut, setSigningOut] = useState(false)
   const accountId = profile?.id
+  const social = useSocial(accountId)
+  const messages = useRef(null)
+  const [messagesOpen, setMessagesOpen] = useState(false)
+  const [friendId, setFriendId] = useState(null)
+  const [focusSection, setFocusSection] = useState(null)
+  const [feedStart, setFeedStart] = useState(null)
   const [reviewConnections, setReviewConnections] = useState(emptyReviewConnections)
   const [invitationError, setInvitationError] = useState('')
   const coachRequest = useRef(0)
@@ -1032,6 +1035,7 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
   const [time, setTime] = useState(0)
   const [seek, setSeek] = useState(null)
   const pageHeading = useRef(null)
+  const feedReturn = useRef(null)
   const upload = useRef(null)
   const recorder = useRef(null)
   const attemptDialog = useRef(null)
@@ -1083,7 +1087,9 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
   useEffect(() => {
     refreshReviewConnections()
     window.addEventListener('focus', refreshReviewConnections)
+    const unsubscribe = subscribeSocialChanges(refreshReviewConnections)
     return () => {
+      unsubscribe()
       coachRequest.current++
       window.removeEventListener('focus', refreshReviewConnections)
     }
@@ -1096,6 +1102,13 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
   }
 
   useEffect(() => {
+    if (feedReturn.current?.page === page) {
+      window.scrollTo(0, feedReturn.current.scroll)
+      const returnButton = document.querySelector('.view-more-clips') || pageHeading.current
+      returnButton?.focus({ preventScroll: true })
+      feedReturn.current = null
+      return
+    }
     if (page === 'welcome') return
     pageHeading.current?.focus({ preventScroll: true })
     window.scrollTo(0, 0)
@@ -1107,6 +1120,29 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
     const exit = setTimeout(onSignOut, 0)
     return () => clearTimeout(exit)
   }, [signingOut, onSignOut])
+
+  useEffect(() => {
+    if (!focusSection) return
+    document.getElementById(focusSection.id)?.focus()
+    setFocusSection(null)
+  }, [focusSection])
+
+  function showFriends() {
+    setPage('profile')
+    setFocusSection({ id: 'profile-friends' })
+  }
+
+  function showInvitation(invite) {
+    setPage('dashboard')
+    setFocusSection({ id: `review-invites-${invite.role}` })
+  }
+
+  function openMessages(recipientId = null) {
+    setFriendId(recipientId)
+    setMessagesOpen(true)
+    messages.current.showModal()
+    social.refresh()
+  }
 
   function openLogin() {
     setAccountMode('login')
@@ -1162,6 +1198,12 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
     setDancer(projectDancers(selected)[0])
     selectAttempt(null, ({ partner: 'partner', coach: 'coach', group: 'group' })[selected.reviewInvite?.role] || initialView)
     setPage('review')
+  }
+
+  function openFeed(clipId = null) {
+    setFeedStart(typeof clipId === 'string' ? clipId : null)
+    feedReturn.current = { page, scroll: window.scrollY }
+    setPage('feed')
   }
 
   function startPractice(clip = null) {
@@ -1346,12 +1388,8 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
     <div className={`app-shell page-${page}`}>
       <header className="site-header">
         <button className="brand" type="button" onClick={() => setPage('welcome')}><span className="brand-icon"><Icon name="logo" size={23} /></span><span>Dance <strong>Replay</strong></span></button>
-        <div className="header-actions">
-          {profile && <>
-            <span className="account-name" title={profile.username}>{profile.username}</span>
-            <button className="text-button sign-out" type="button" disabled={signingOut} onClick={() => { setPage('welcome'); setSigningOut(true) }}>Sign out</button>
-          </>}
-        </div>
+        {profile && <SocialHeader profile={profile} social={social} pending={reviewConnections.pending} Icon={Icon}
+          onProfile={() => setPage('profile')} onMessages={openMessages} onInvitation={showInvitation} onFriends={showFriends} />}
       </header>
 
       {page === 'welcome' && <main className="welcome">
@@ -1363,7 +1401,7 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
           </div>
         </div>
         <img className="welcome-image" src={danceIllustration} alt="A cartoon stick figure dancing" width="1448" height="1086" />
-        <ReferenceLibrary onRecreate={profile ? startPractice : undefined} onLogIn={profile ? undefined : openLogin} ready={ready} />
+        <ReferenceLibrary onRecreate={profile ? startPractice : undefined} onLogIn={profile ? undefined : openLogin} onViewMore={openFeed} ready={ready} />
       </main>}
 
       {page === 'dashboard' && <main className="dashboard">
@@ -1371,11 +1409,11 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
           <h1 ref={pageHeading} tabIndex={-1}>Review your dance practice</h1>
         </div>
         {accountId && <>
-          <ReviewInbox title="Coach invitations" invitations={reviewConnections.pending.filter(invite => invite.role === 'coach')}
+          <ReviewInbox id="review-invites-coach" title="Coach invitations" invitations={reviewConnections.pending.filter(invite => invite.role === 'coach')}
             onRespond={respondToInvite} error={invitationError} ready={ready} />
-          <ReviewInbox title="Group invitations" invitations={reviewConnections.pending.filter(invite => invite.role === 'group')}
+          <ReviewInbox id="review-invites-group" title="Group invitations" invitations={reviewConnections.pending.filter(invite => invite.role === 'group')}
             onRespond={respondToInvite} ready={ready} />
-          <ReviewInbox title="Partner invitations" invitations={reviewConnections.pending.filter(invite => invite.role === 'partner')}
+          <ReviewInbox id="review-invites-partner" title="Partner invitations" invitations={reviewConnections.pending.filter(invite => invite.role === 'partner')}
             onRespond={respondToInvite} ready={ready} />
         </>}
         {message && <div className="status" role="status">{message}</div>}
@@ -1395,9 +1433,16 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
             return <ProjectCard key={item.id} project={item} attempts={attempts} cueCount={practice.notes.filter(note => ids.has(note.attempt)).length} onOpen={() => openProject(item)} />
           })}
         </div>
-        {ready && filtered.length === 0 && <p className="project-empty">No {filter.toLowerCase()} projects yet.</p>}
-        <ReferenceLibrary onRecreate={startPractice} ready={ready} />
+        {ready && filtered.length === 0 && <p className="project-empty">No {filter === 'All' ? '' : `${filter.toLowerCase()} `}projects yet.</p>}
+        <ReferenceLibrary onRecreate={startPractice} onViewMore={openFeed} ready={ready} />
       </main>}
+
+      {page === 'profile' && profile && <ProfilePage profile={profile} social={social} headingRef={pageHeading}
+        onBack={() => setPage('dashboard')} onBrowse={openFeed} onMessages={openMessages}
+        onSignOut={() => { setPage('welcome'); setSigningOut(true) }} signingOut={signingOut} />}
+
+      {page === 'feed' && <ReferenceFeed startSavedId={feedStart} accountId={accountId || 'guest'} Icon={Icon} headingRef={pageHeading} ready={ready}
+        onBack={() => setPage(feedReturn.current?.page || 'welcome')} onRecreate={profile || feedReturn.current?.page === 'dashboard' ? startPractice : openLogin} />}
 
       {page === 'review' && <main className="workspace">
         {!project.demo && !sharedInvite && <dialog ref={attemptDialog} className="create-dialog practice-setup" aria-labelledby="add-attempt-title">
@@ -1488,6 +1533,8 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
         </>}
       </main>}
       {deletedCue && <div className="toast" role="status">Cue at {timestamp(deletedCue.time)} deleted <button type="button" onClick={undoDelete}>Undo</button></div>}
+      {profile && <MessagesDialog profile={profile} social={social} friendId={friendId} setFriendId={setFriendId}
+        dialog={messages} open={messagesOpen} onClose={() => setMessagesOpen(false)} onFriends={showFriends} />}
       <AccountDialog dialog={login} mode={accountMode} onModeChange={setAccountMode} onContinue={onAccountLogin} />
       <PracticeSetup dialog={dialog} Icon={Icon} onCreate={createProject} recreateClip={recreateSource} />
     </div>
