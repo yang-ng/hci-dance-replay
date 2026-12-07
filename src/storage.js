@@ -107,7 +107,7 @@ function invitationRecord(invitation) {
   return { status: 'pending', role: 'coach', ...invitation, recipientId, senderId, projectId }
 }
 
-function changeInvitation(id, update) {
+function changeRecord(id, update) {
   return openDatabase().then(async db => {
     try {
       await new Promise((resolve, reject) => {
@@ -115,7 +115,7 @@ function changeInvitation(id, update) {
         const store = transaction.objectStore('practice')
         const request = store.get(id)
         request.onsuccess = () => {
-          const next = update(request.result && invitationRecord(request.result))
+          const next = update(request.result)
           if (next) store.put(next, id)
         }
         transaction.oncomplete = resolve
@@ -129,7 +129,7 @@ function changeInvitation(id, update) {
 
 export function sendReviewInvitation({ sender, recipient, project }) {
   const id = `coach-invite:${recipient.id}:${sender.id}:${project.id}`
-  return changeInvitation(id, existing => existing && existing.status !== 'ignored' ? null : {
+  return changeRecord(id, existing => existing && existing.status !== 'ignored' ? null : {
     id,
     senderName: sender.username,
     recipientName: recipient.username,
@@ -137,7 +137,7 @@ export function sendReviewInvitation({ sender, recipient, project }) {
     role: project.mode === 'Group' ? 'group' : project.mode === 'Partner' ? 'partner' : 'coach',
     sentAt: Date.now(),
     status: 'pending',
-  })
+  }).then(notifySocialChange)
 }
 
 export async function respondToReviewInvitation(invitationId, profile, status) {
@@ -153,10 +153,11 @@ export async function respondToReviewInvitation(invitationId, profile, status) {
       }
     }
   }
-  return changeInvitation(invitationId, invitation => {
+  return changeRecord(invitationId, record => {
+    const invitation = record && invitationRecord(record)
     if (invitation?.recipientId !== profile.id || invitation.status !== 'pending') return null
     return { ...invitation, status, recipientName: profile.username }
-  })
+  }).then(notifySocialChange)
 }
 
 export async function loadReviewConnections(accountId) {
@@ -202,8 +203,6 @@ export async function saveReviewFeedback(invitationId, accountId, note) {
   }
   await writeRecord('put', `coach-note:${invite.id}:${note.id}`, note)
 }
-<<<<<<< Updated upstream
-=======
 
 const socialChannel = 'dance-replay-social'
 
@@ -323,4 +322,3 @@ export async function loadFriendVideos(accountId) {
   }))
   return collections.flat()
 }
->>>>>>> Stashed changes
