@@ -3,6 +3,13 @@ import { demoAttempts, demoNotes, drawDemo } from './demo.js'
 import { listLocalUsers, loadReviewConnections, loadPractice, respondToReviewInvitation, saveReviewFeedback, savePractice, sendReviewInvitation } from './storage.js'
 import PracticeSetup, { Camera, isVideo } from './PracticeSetup.jsx'
 import { referenceById, referenceClips } from './reference.js'
+<<<<<<< Updated upstream
+=======
+import ReferenceFeed from './ReferenceFeed.jsx'
+import ProjectVisibility, { canPublish, visibilityLabels } from './ProjectVisibility.jsx'
+import { publishCommunityPost, removeCommunityPost } from './communityFeed.js'
+import { MessagesDialog, ProfilePage, SocialHeader, useSocial } from './Social.jsx'
+>>>>>>> Stashed changes
 import AccountDialog from './AccountDialog.jsx'
 import danceIllustration from './assets/rehearsal.jpg'
 import './styles.css'
@@ -715,7 +722,11 @@ function ReferencePlayer({ clip, transportAction }) {
     transportAction={transportAction} />
 }
 
+<<<<<<< Updated upstream
 function ReferenceLibrary({ onRecreate, onLogIn, ready }) {
+=======
+function ReferenceLibrary({ onRecreate, onLogIn, onViewMore, onPost, ready }) {
+>>>>>>> Stashed changes
   const [clip, setClip] = useState(null)
   const dialog = useRef(null)
 
@@ -726,11 +737,19 @@ function ReferenceLibrary({ onRecreate, onLogIn, ready }) {
 
   return <section className="reference-library" aria-labelledby="reference-title">
     <div className="project-bar">
+<<<<<<< Updated upstream
       <h2 id="reference-title">{onRecreate ? 'Reference dance clips' : 'Trending videos'}</h2>
       <button type="button" className="secondary" aria-label={onLogIn ? 'Refresh trending videos' : 'Refresh reference dance clips'}
         onClick={() => setFirstClip(index => (index + clipsPerPage) % referenceClips.length)}>
         <Icon name="loop" size={17} /> Refresh
       </button>
+=======
+      <h2 id="reference-title">Trending videos</h2>
+      <div className="reference-library-actions">
+        <button type="button" className="text-button view-more-clips" onClick={onViewMore}>View more</button>
+        {onPost && <button type="button" className="primary" onClick={onPost}><Icon name="plus" size={17} /> Post video</button>}
+      </div>
+>>>>>>> Stashed changes
     </div>
     <div className="project-grid" aria-live="polite">
       {visibleClips.map(item => <article className="reference-card" key={item.id}>
@@ -986,6 +1005,11 @@ function AttemptThumbnail({ attempt }) {
   return <video src={`${url}#t=0.5`} muted playsInline preload="metadata" aria-hidden="true" tabIndex={-1} />
 }
 
+function friendVideoKey(practice) {
+  const shared = new Set(practice.projects.filter(project => project.visibility === 'friends').map(project => project.id))
+  return JSON.stringify([Array.from(shared), practice.attempts.filter(attempt => shared.has(attempt.projectId)).map(attempt => attempt.id)])
+}
+
 function ProjectCard({ project, attempts, cueCount, onOpen }) {
   const canvas = useRef(null)
   useEffect(() => {
@@ -1000,7 +1024,8 @@ function ProjectCard({ project, attempts, cueCount, onOpen }) {
     <div className="project-details">
       <h3>{project.name}</h3>
       {project.reviewInvite && <p>{project.reviewInvite.role === 'group' ? 'Group review with' : project.reviewInvite.role === 'partner' ? 'Partner review with' : 'Coaching for'} {project.reviewInvite.senderName}</p>}
-      <p>{attempts.length} {attempts.length === 1 ? 'attempt' : 'attempts'} · {cueCount} {cueCount === 1 ? 'cue' : 'cues'}</p>
+      <p>{attempts.length} {attempts.length === 1 ? 'attempt' : 'attempts'} · {cueCount} {cueCount === 1 ? 'cue' : 'cues'}
+        {!project.demo && !project.reviewInvite && ` · ${visibilityLabels[project.visibility || 'private']}`}</p>
       <button type="button" className="secondary" onClick={onOpen}>Open project <Icon name="arrow" size={16} /><span className="sr-only"> {project.name}</span></button>
     </div>
   </article>
@@ -1015,6 +1040,18 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
   const [accountMode, setAccountMode] = useState('login')
   const [signingOut, setSigningOut] = useState(false)
   const accountId = profile?.id
+<<<<<<< Updated upstream
+=======
+  const social = useSocial(accountId)
+  const messages = useRef(null)
+  const [messagesOpen, setMessagesOpen] = useState(false)
+  const [friendId, setFriendId] = useState(null)
+  const [focusSection, setFocusSection] = useState(null)
+  const [feedStart, setFeedStart] = useState(null)
+  const [feedPosting, setFeedPosting] = useState(false)
+  const [feedFriend, setFeedFriend] = useState(null)
+  const [deletingProject, setDeletingProject] = useState(false)
+>>>>>>> Stashed changes
   const [reviewConnections, setReviewConnections] = useState(emptyReviewConnections)
   const [invitationError, setInvitationError] = useState('')
   const coachRequest = useRef(0)
@@ -1060,7 +1097,10 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
   useEffect(() => {
     if (!ready || persisted.current === practice) return
     let active = true
-    savePractice(practice, accountId).catch(() => {
+    const notify = Boolean(accountId) && friendVideoKey(practice) !== friendVideoKey(persisted.current)
+    savePractice(practice, accountId, notify).then(() => {
+      if (active) persisted.current = practice
+    }).catch(() => {
       if (active) setMessage('Your changes could not be saved. Keep this tab open to continue this session.')
     })
     return () => { active = false }
@@ -1164,13 +1204,24 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
     setPage('review')
   }
 
+<<<<<<< Updated upstream
+=======
+  function openFeed(clipId = null, compose = false, friend = null) {
+    setFeedPosting(compose)
+    setFeedFriend(friend)
+    setFeedStart(typeof clipId === 'string' ? clipId : null)
+    feedReturn.current = { page, scroll: window.scrollY }
+    setPage('feed')
+  }
+
+>>>>>>> Stashed changes
   function startPractice(clip = null) {
     setRecreateSource(clip)
     dialog.current.showModal()
   }
 
   function createProject(name, mode, reviewMode, recreateClipId) {
-    const next = { id: crypto.randomUUID(), name, mode, reviewMode, ...(recreateClipId && { recreateClipId }) }
+    const next = { id: crypto.randomUUID(), name, mode, reviewMode, visibility: 'private', ...(recreateClipId && { recreateClipId }) }
     setPractice(current => ({ ...current, projects: [...current.projects, next] }))
     openProject(next, recreateClipId ? 'reference' : 'review')
   }
@@ -1283,9 +1334,57 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
     setTime(note.time)
   }
 
-  function deleteProject() {
-    if (project.demo || !ready) return
+  async function changeVisibility(visibility, selected) {
+    let publicPostId = project.publicPostId
+    let published = false
+    if (visibility === 'public' && !publicPostId) {
+      if (!canPublish(selected)) throw new Error('Choose a supported practice recording to publish.')
+      const intent = { id: `post-${crypto.randomUUID()}`, token: crypto.randomUUID() }
+      const file = selected.file.slice(0, selected.file.size, selected.file.type.split(';')[0])
+      const result = await publishCommunityPost(accountId, intent, file, {
+        name: Array.from(project.name).slice(0, 80).join('').slice(0, 80),
+        danceStyle: 'Practice', format: project.mode,
+        author: social.details.name || profile.username, projectVideo: true,
+      })
+      publicPostId = result.id
+      published = true
+    } else if (visibility !== 'public' && publicPostId) {
+      await removeCommunityPost(accountId, publicPostId)
+      publicPostId = null
+    }
+
+    const next = {
+      ...practice,
+      projects: practice.projects.map(item => item.id !== project.id ? item : {
+        ...item, visibility, publicPostId, sharedAt: visibility === 'friends' ? Date.now() : undefined,
+      }),
+    }
+    try {
+      await savePractice(next, accountId, friendVideoKey(practice) !== friendVideoKey(next))
+    } catch {
+      if (published) {
+        try { await removeCommunityPost(accountId, publicPostId) } catch {
+          throw new Error('The video was posted, but the project could not be saved and automatic removal failed.')
+        }
+      }
+      throw new Error('Could not save the project visibility. Try again.')
+    }
+    persisted.current = next
+    setPractice(next)
+    setMessage(`Project visibility set to ${visibilityLabels[visibility].toLowerCase()}.`)
+  }
+
+  async function deleteProject() {
+    if (project.demo || !ready || deletingProject) return
     if (!window.confirm(`Delete “${project.name}” and all its recordings and cue notes? This cannot be undone.`)) return
+
+    if (project.publicPostId) {
+      setDeletingProject(true)
+      try { await removeCommunityPost(accountId, project.publicPostId) } catch (failure) {
+        setMessage(failure.message || 'Could not remove the published video. Try again.')
+        return
+      } finally { setDeletingProject(false) }
+    }
 
     setPractice(current => {
       const attemptIds = new Set(current.attempts.filter(item => item.projectId === project.id).map(item => item.id))
@@ -1395,10 +1494,26 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
             return <ProjectCard key={item.id} project={item} attempts={attempts} cueCount={practice.notes.filter(note => ids.has(note.attempt)).length} onOpen={() => openProject(item)} />
           })}
         </div>
+<<<<<<< Updated upstream
         {ready && filtered.length === 0 && <p className="project-empty">No {filter.toLowerCase()} projects yet.</p>}
         <ReferenceLibrary onRecreate={startPractice} ready={ready} />
       </main>}
 
+=======
+        {ready && filtered.length === 0 && <p className="project-empty">No {filter === 'All' ? '' : `${filter.toLowerCase()} `}projects yet.</p>}
+        <ReferenceLibrary onRecreate={startPractice} onViewMore={openFeed} onPost={profile ? () => openFeed(null, true) : undefined} ready={ready} />
+      </main>}
+
+      {page === 'profile' && profile && <ProfilePage profile={profile} social={social} headingRef={pageHeading}
+        onBack={() => setPage('dashboard')} onBrowse={openFeed} onMessages={openMessages}
+        onFriendVideos={friend => openFeed(null, false, friend)}
+        onSignOut={() => { setPage('welcome'); setSigningOut(true) }} signingOut={signingOut} />}
+
+      {page === 'feed' && <ReferenceFeed startFriend={feedFriend} friends={social.friends} startSavedId={feedStart} startPosting={feedPosting} accountId={accountId || 'guest'} Icon={Icon} headingRef={pageHeading} ready={ready}
+        author={social.details.name || profile?.username} onLogIn={openLogin} onFriends={showFriends}
+        onBack={() => setPage(feedReturn.current?.page || 'welcome')} onRecreate={profile || feedReturn.current?.page === 'dashboard' ? startPractice : openLogin} />}
+
+>>>>>>> Stashed changes
       {page === 'review' && <main className="workspace">
         {!project.demo && !sharedInvite && <dialog ref={attemptDialog} className="create-dialog practice-setup" aria-labelledby="add-attempt-title">
           <h2 id="add-attempt-title">Add attempt</h2>
@@ -1427,7 +1542,10 @@ function Workspace({ profile, onAccountLogin, onSignOut }) {
         <button className="text-button back-projects" type="button" onClick={() => setPage('dashboard')}><Icon name="arrow" size={17} /> All projects</button>
         <header className="workspace-header">
           <div className="page-title"><p className="eyebrow">{sharedInvite ? (sharedInvite.role === 'group' ? 'Group review' : sharedInvite.role === 'partner' ? 'Partner review' : 'Coach review') : project.demo ? 'Sample practice' : `${project.mode} practice`}</p><h1 ref={pageHeading} tabIndex={-1}>{project.name}</h1></div>
-          {!project.demo && !sharedInvite && <button type="button" className="secondary" disabled={!ready} onClick={deleteProject}>Delete project</button>}
+          {!project.demo && !sharedInvite && <div className="project-header-actions">
+            {profile && <ProjectVisibility key={project.id} project={project} attempts={group} onSave={changeVisibility} ready={ready && !deletingProject} />}
+            <button type="button" className="secondary" disabled={!ready || deletingProject} onClick={deleteProject}>Delete project</button>
+          </div>}
         </header>
         {message && <div className="status" role="status">{message}</div>}
         {!sharedInvite && <nav className="views" aria-label="Review views">{views.flatMap(tab => {
